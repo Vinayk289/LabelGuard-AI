@@ -1,0 +1,6 @@
+{
+  "name": "LabelGuard AI",
+  "description": "Legal Metrology & Food Label Compliance Scanner with Gemini multimodal label extraction, rule-based compliance checks, and additive analysis.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

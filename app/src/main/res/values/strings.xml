@@ -1,0 +1,21 @@
+<resources>
+    <string name="app_name">LabelGuard AI</string>
+    <string name="app_tagline">Legal Metrology &amp; Food Label Compliance Scanner</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_scan">Scan</string>
+    <string name="nav_history">History</string>
+    <string name="nav_about">About</string>
+    <string name="action_scan_product">Scan Product</string>
+    <string name="action_scan_and_analyse">Scan &amp; Analyse</string>
+    <string name="action_try_sample_demo">Load Sample Biscuit Demo</string>
+    <string name="action_run_compliance">Run Compliance Check</string>
+    <string name="action_view_report">View Full Report</string>
+    <string name="action_scan_another">Scan Another Product</string>
+    <string name="action_clear_history">Clear History</string>
+    <string name="history_search_placeholder">Search by product name or scan date…</string>
+    <string name="cd_clear_search">Clear search</string>
+    <string name="action_reset_filters">Reset Search &amp; Filters</string>
+    <string name="disclaimer_short">Academic decision-support prototype only. Not legal certification.</string>
+    <string name="disclaimer_full">LabelGuard AI is an academic decision-support prototype developed for a final-year capstone project. Compliance outputs do not constitute legal certification or official regulatory advice. Actual compliance must be verified against current Legal Metrology (Packaged Commodities) Rules, FSSAI regulations, and applicable exemptions.</string>
+    <string name="sample_db_notice">Sample Academic Dataset (India, EU, US). Not an authoritative current regulatory database.</string>
+</resources>
