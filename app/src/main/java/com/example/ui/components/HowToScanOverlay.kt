@@ -601,7 +601,7 @@ private fun MultiSidePackagingPage() {
     }
 
     Text(
-        text = "Legal Metrology declarations are spread across multiple faces of a package. Tap each face to preview what Gemini extracts:",
+        text = "Legal Metrology declarations are spread across multiple faces of a package. Tap each face to preview what OCR & Groq extract:",
         style = MaterialTheme.typography.bodySmall,
         color = SoftWhite
     )

@@ -27,12 +27,20 @@ private const val TAG = "ReportShareHelper"
 
 object ReportShareHelper {
 
-    fun buildSocialShareText(report: ScanReport): String {
+    fun buildSocialShareText(
+        report: ScanReport,
+        userAllergens: List<String> = emptyList()
+    ): String {
         val statusIcon = when (report.overallStatus) {
             CheckStatus.PASS -> "PASS"
             CheckStatus.FAIL -> "FAIL"
             CheckStatus.NEEDS_REVIEW -> "NEEDS REVIEW"
         }
+
+        val allergenMatches = com.example.domain.AllergenScreener.screen(
+            ingredientsText = report.extractedData.ingredientsList.normalizedValue(),
+            userAllergens = userAllergens
+        )
 
         return buildString {
             appendLine("LabelGuard AI — Food Label Compliance Report")
@@ -41,6 +49,14 @@ object ReportShareHelper {
                 appendLine("Manufacturer: $it")
             }
             appendLine("Overall Status: $statusIcon (${report.passedCount} Pass | ${report.reviewCount} Review | ${report.failedCount} Fail)")
+
+            if (allergenMatches.isNotEmpty()) {
+                appendLine()
+                appendLine("Personal Allergen Warnings:")
+                allergenMatches.forEach { match ->
+                    appendLine("! ${match.userAllergen.uppercase()}: ${match.matchedTokens.joinToString(", ")}")
+                }
+            }
 
             val flaggedChecks = report.complianceChecks.filter { it.status != CheckStatus.PASS }
             if (flaggedChecks.isNotEmpty()) {
@@ -65,8 +81,12 @@ object ReportShareHelper {
         }
     }
 
-    fun shareAsText(context: Context, report: ScanReport): Boolean {
-        val text = buildSocialShareText(report)
+    fun shareAsText(
+        context: Context,
+        report: ScanReport,
+        userAllergens: List<String> = emptyList()
+    ): Boolean {
+        val text = buildSocialShareText(report, userAllergens)
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_SUBJECT, "LabelGuard AI Report: ${report.productName}")
@@ -75,9 +95,13 @@ object ReportShareHelper {
         return launchChooser(context, intent, "Share Compliance Report")
     }
 
-    suspend fun shareAsImageCard(context: Context, report: ScanReport): Boolean {
+    suspend fun shareAsImageCard(
+        context: Context,
+        report: ScanReport,
+        userAllergens: List<String> = emptyList()
+    ): Boolean {
         val imageUri = createReportCardUri(context, report) ?: return false
-        val summaryText = buildSocialShareText(report)
+        val summaryText = buildSocialShareText(report, userAllergens)
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "image/png"
             putExtra(Intent.EXTRA_STREAM, imageUri)

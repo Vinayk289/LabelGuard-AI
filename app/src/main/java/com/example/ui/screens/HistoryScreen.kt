@@ -62,6 +62,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.domain.AllergenScreener
 import com.example.model.CheckStatus
 import com.example.model.ScanReport
 import com.example.ui.components.ComplianceStatusBadge
@@ -77,6 +78,8 @@ import com.example.ui.theme.SlateDim
 import com.example.ui.theme.SlateMuted
 import com.example.ui.theme.SoftWhite
 import com.example.ui.theme.StatusFail
+import com.example.ui.theme.StatusFailBg
+import com.example.ui.theme.StatusFailBorder
 import com.example.ui.theme.TealBright
 import com.example.ui.theme.TealContainer
 import com.example.ui.theme.TealOnPrimary
@@ -158,7 +161,8 @@ fun HistoryScreen(
     onDeleteScan: (Long) -> Unit,
     onClearHistory: () -> Unit,
     onNavigateToScanner: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    userAllergens: List<String> = emptyList()
 ) {
     var selectedFilter by rememberSaveable { mutableStateOf(HistoryFilter.ALL) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
@@ -205,7 +209,8 @@ fun HistoryScreen(
     if (reportToShare != null) {
         ShareReportDialog(
             report = reportToShare,
-            onDismiss = { shareTargetReport = null }
+            onDismiss = { shareTargetReport = null },
+            userAllergens = userAllergens
         )
     }
 
@@ -435,8 +440,15 @@ fun HistoryScreen(
                 }
             } else {
                 items(filteredHistory, key = { it.id }) { report ->
+                    val matchedAllergens = remember(report.id, report.extractedData.ingredientsList.value, userAllergens) {
+                        AllergenScreener.screen(
+                            ingredientsText = report.extractedData.ingredientsList.normalizedValue(),
+                            userAllergens = userAllergens
+                        ).map { it.userAllergen }
+                    }
                     HistoryReportItemCard(
                         report = report,
+                        matchedAllergens = matchedAllergens,
                         onOpen = { onOpenReport(report.id) },
                         onShare = { shareTargetReport = report },
                         onDelete = { onDeleteScan(report.id) }
@@ -450,6 +462,7 @@ fun HistoryScreen(
 @Composable
 private fun HistoryReportItemCard(
     report: ScanReport,
+    matchedAllergens: List<String>,
     onOpen: () -> Unit,
     onShare: () -> Unit,
     onDelete: () -> Unit
@@ -461,7 +474,10 @@ private fun HistoryReportItemCard(
             .clickable(onClick = onOpen),
         shape = RoundedCornerShape(16.dp),
         color = NavySurface,
-        border = BorderStroke(1.dp, NavyBorder)
+        border = BorderStroke(
+            1.dp,
+            if (matchedAllergens.isNotEmpty()) StatusFailBorder else NavyBorder
+        )
     ) {
         Row(
             modifier = Modifier.padding(12.dp),
@@ -493,11 +509,24 @@ private fun HistoryReportItemCard(
                     color = SlateMuted
                 )
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     ComplianceStatusBadge(status = report.overallStatus)
-                    if (report.ingredientAlerts.isNotEmpty()) {
+                    if (matchedAllergens.isNotEmpty()) {
+                        Surface(
+                            color = StatusFailBg,
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, StatusFailBorder)
+                        ) {
+                            Text(
+                                text = "${matchedAllergens.size} allergen(s)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = StatusFail,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                            )
+                        }
+                    } else if (report.ingredientAlerts.isNotEmpty()) {
                         Surface(
                             color = NavySurfaceElevated,
                             shape = RoundedCornerShape(8.dp)

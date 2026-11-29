@@ -24,7 +24,8 @@ sealed interface BatchItemStatus {
         val passedCount: Int,
         val failedCount: Int,
         val reviewCount: Int,
-        val alertCount: Int
+        val alertCount: Int,
+        val matchedAllergens: List<String> = emptyList()
     ) : BatchItemStatus
 
     data class Failed(val errorMessage: String) : BatchItemStatus
@@ -308,13 +309,24 @@ data class ScanReport(
     val reviewCount: Int,
     val overallStatus: CheckStatus
 ) {
-    fun toSummaryText(): String {
+    fun toSummaryText(userAllergens: List<String> = emptyList()): String {
         val sb = StringBuilder()
         sb.appendLine("LABELGUARD AI - COMPLIANCE & ADDITIVE REPORT")
         sb.appendLine("============================================")
         sb.appendLine("Product: $productName")
         sb.appendLine("Overall Status: ${overallStatus.displayLabel}")
         sb.appendLine("Summary: $passedCount Passed | $failedCount Failed | $reviewCount Needs Review")
+        val allergenMatches = com.example.domain.AllergenScreener.screen(
+            ingredientsText = extractedData.ingredientsList.normalizedValue(),
+            userAllergens = userAllergens
+        )
+        if (allergenMatches.isNotEmpty()) {
+            sb.appendLine()
+            sb.appendLine("PERSONAL ALLERGEN WARNINGS:")
+            allergenMatches.forEach { match ->
+                sb.appendLine("! ${match.userAllergen.uppercase()} — Matched: ${match.matchedTokens.joinToString(", ")}")
+            }
+        }
         sb.appendLine()
         sb.appendLine("EXTRACTED DECLARATIONS:")
         sb.appendLine("- Manufacturer: ${extractedData.manufacturerName.normalizedValue() ?: "Not declared"}")

@@ -7,12 +7,14 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.ai.LabelExtractionService
 import com.example.data.LabelGuardDatabase
 import com.example.data.ScanRepository
+import com.example.domain.AllergenScreener
 import com.example.domain.IngredientAnalyzer
 import com.example.model.BatchItemStatus
 import com.example.model.BatchProductDraft
@@ -32,10 +34,13 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import org.json.JSONArray
 
 private const val TAG = "LabelGuardViewModel"
 private val Context.labelGuardPrefs: DataStore<Preferences> by preferencesDataStore(name = "labelguard_prefs")
 private val KEY_HAS_SEEN_SCAN_GUIDE = booleanPreferencesKey("has_seen_scan_guide")
+private val KEY_HAS_SEEN_OCR_COACH_MARKS = booleanPreferencesKey("has_seen_ocr_coach_marks")
+private val KEY_USER_ALLERGENS_JSON = stringPreferencesKey("user_allergens_json")
 
 sealed interface ExtractionUiState {
     data object Idle : ExtractionUiState
@@ -89,6 +94,12 @@ class LabelGuardViewModel(application: Application) : AndroidViewModel(applicati
     private val _showScanGuide = MutableStateFlow(false)
     val showScanGuide: StateFlow<Boolean> = _showScanGuide.asStateFlow()
 
+    private val _showOcrCoachMarks = MutableStateFlow(false)
+    val showOcrCoachMarks: StateFlow<Boolean> = _showOcrCoachMarks.asStateFlow()
+
+    private val _userAllergens = MutableStateFlow(AllergenScreener.defaultAllergens)
+    val userAllergens: StateFlow<List<String>> = _userAllergens.asStateFlow()
+
     private val _scanMode = MutableStateFlow(ScanMode.SINGLE)
     val scanMode: StateFlow<ScanMode> = _scanMode.asStateFlow()
 
@@ -102,7 +113,26 @@ class LabelGuardViewModel(application: Application) : AndroidViewModel(applicati
     val batchProgressText: StateFlow<String?> = _batchProgressText.asStateFlow()
 
     private var autoGuideCheckedInSession = false
+    private var autoCoachMarksCheckedInSession = false
     private var nextBatchCounter = 1
+
+    init {
+        viewModelScope.launch {
+            runCatching {
+                val storedJson = getApplication<Application>().labelGuardPrefs.data
+                    .map { prefs -> prefs[KEY_USER_ALLERGENS_JSON] }
+                    .first()
+                if (storedJson != null) {
+                    val arr = JSONArray(storedJson)
+                    val parsed = (0 until arr.length())
+                        .mapNotNull { idx -> AllergenScreener.normalizeAllergenName(arr.optString(idx)).takeIf { it.isNotEmpty() } }
+                    _userAllergens.value = parsed
+                }
+            }.onFailure { err ->
+                Log.w(TAG, "Failed to read saved allergens, using defaults", err)
+            }
+        }
+    }
 
     fun maybeShowScanGuideOnFirstVisit() {
         if (autoGuideCheckedInSession) return
@@ -128,6 +158,77 @@ class LabelGuardViewModel(application: Application) : AndroidViewModel(applicati
                 getApplication<Application>().labelGuardPrefs.edit { prefs ->
                     prefs[KEY_HAS_SEEN_SCAN_GUIDE] = true
                 }
+            }
+        }
+    }
+
+    fun maybeShowOcrCoachMarksOnCameraOpen() {
+        if (autoCoachMarksCheckedInSession) return
+        autoCoachMarksCheckedInSession = true
+        viewModelScope.launch {
+            val hasSeen = getApplication<Application>().labelGuardPrefs.data
+                .map { prefs -> prefs[KEY_HAS_SEEN_OCR_COACH_MARKS] ?: false }
+                .first()
+            if (!hasSeen) {
+                _showOcrCoachMarks.value = true
+            }
+        }
+    }
+
+    fun openOcrCoachMarks() {
+        _showOcrCoachMarks.value = true
+    }
+
+    fun dismissOcrCoachMarks() {
+        _showOcrCoachMarks.value = false
+        viewModelScope.launch {
+            getApplication<Application>().labelGuardPrefs.edit { prefs ->
+                prefs[KEY_HAS_SEEN_OCR_COACH_MARKS] = true
+            }
+        }
+    }
+
+    fun addAllergen(rawName: String) {
+        val cleaned = AllergenScreener.normalizeAllergenName(rawName)
+        if (cleaned.isEmpty()) return
+        val current = _userAllergens.value
+        if (current.any { it.equals(cleaned, ignoreCase = true) }) return
+        val updated = current + cleaned
+        _userAllergens.value = updated
+        persistAllergens(updated)
+    }
+
+    fun removeAllergen(name: String) {
+        val updated = _userAllergens.value.filterNot { it.equals(name, ignoreCase = true) }
+        _userAllergens.value = updated
+        persistAllergens(updated)
+    }
+
+    fun toggleAllergen(name: String) {
+        val cleaned = AllergenScreener.normalizeAllergenName(name)
+        if (cleaned.isEmpty()) return
+        val exists = _userAllergens.value.any { it.equals(cleaned, ignoreCase = true) }
+        if (exists) {
+            removeAllergen(cleaned)
+        } else {
+            addAllergen(cleaned)
+        }
+    }
+
+    fun resetDefaultAllergens() {
+        _userAllergens.value = AllergenScreener.defaultAllergens
+        persistAllergens(AllergenScreener.defaultAllergens)
+    }
+
+    private fun persistAllergens(allergens: List<String>) {
+        viewModelScope.launch {
+            runCatching {
+                val json = JSONArray(allergens).toString()
+                getApplication<Application>().labelGuardPrefs.edit { prefs ->
+                    prefs[KEY_USER_ALLERGENS_JSON] = json
+                }
+            }.onFailure { err ->
+                Log.w(TAG, "Failed to persist user allergens", err)
             }
         }
     }
@@ -411,6 +512,10 @@ class LabelGuardViewModel(application: Application) : AndroidViewModel(applicati
                                     } else {
                                         item.label
                                     }
+                                    val matchedAllergens = AllergenScreener.screen(
+                                        ingredientsText = savedReport.extractedData.ingredientsList.normalizedValue(),
+                                        userAllergens = _userAllergens.value
+                                    ).map { it.userAllergen }
                                     item.copy(
                                         label = resolvedLabel,
                                         status = BatchItemStatus.Completed(
@@ -420,7 +525,8 @@ class LabelGuardViewModel(application: Application) : AndroidViewModel(applicati
                                             passedCount = savedReport.passedCount,
                                             failedCount = savedReport.failedCount,
                                             reviewCount = savedReport.reviewCount,
-                                            alertCount = savedReport.ingredientAlerts.size
+                                            alertCount = savedReport.ingredientAlerts.size,
+                                            matchedAllergens = matchedAllergens
                                         )
                                     )
                                 }

@@ -29,22 +29,29 @@ import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Science
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,6 +64,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.domain.AllergenScreener
 import com.example.domain.IngredientAnalyzer
 import com.example.model.CheckStatus
 import com.example.model.ComplianceCheckResult
@@ -65,12 +73,16 @@ import com.example.model.IngredientAlert
 import com.example.model.ScanReport
 import com.example.share.ReportShareHelper
 import com.example.ui.components.AcademicDisclaimerBanner
+import com.example.ui.components.AllergenWarningBanner
+import com.example.ui.components.AllergenWatchlistSummaryCard
 import com.example.ui.components.ComplianceDonutChart
 import com.example.ui.components.ComplianceStatusBadge
+import com.example.ui.components.NonCompliantReasonsInfoCard
 import com.example.ui.components.PackagingImageThumbnail
 import com.example.ui.components.RegulatorySeverityBadge
 import com.example.ui.components.ShareReportDialog
 import com.example.ui.components.formatScanTimestamp
+import kotlinx.coroutines.launch
 import com.example.ui.theme.CrispWhite
 import com.example.ui.theme.EmeraldAccent
 import com.example.ui.theme.NavyBorder
@@ -93,18 +105,26 @@ import com.example.ui.theme.TealContainer
 import com.example.ui.theme.TealOnPrimary
 import com.example.ui.theme.TealPrimary
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ResultsScreen(
     report: ScanReport?,
     onBack: () -> Unit,
     onScanAnother: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    userAllergens: List<String> = emptyList(),
+    onOpenAllergenManager: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
+    val scope = rememberCoroutineScope()
     var showFullReportDialog by remember { mutableStateOf(false) }
     var showShareDialog by remember { mutableStateOf(false) }
     var copiedFeedback by remember { mutableStateOf(false) }
+    var showNonCompliantGuide by remember(report?.id) {
+        mutableStateOf(report?.overallStatus != CheckStatus.PASS)
+    }
+    val summaryTooltipState = rememberTooltipState(isPersistent = true)
 
     if (report == null) {
         Box(
@@ -124,8 +144,13 @@ fun ResultsScreen(
         return
     }
 
+    val ingredientText = report.extractedData.ingredientsList.normalizedValue()
+    val allergenMatches = remember(ingredientText, userAllergens) {
+        AllergenScreener.screen(ingredientText, userAllergens)
+    }
+
     if (showFullReportDialog) {
-        val summaryText = remember(report) { report.toSummaryText() }
+        val summaryText = remember(report, userAllergens) { report.toSummaryText(userAllergens) }
         AlertDialog(
             onDismissRequest = {
                 showFullReportDialog = false
@@ -185,7 +210,7 @@ fun ResultsScreen(
                     }
                     Button(
                         onClick = {
-                            ReportShareHelper.shareAsText(context, report)
+                            ReportShareHelper.shareAsText(context, report, userAllergens)
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = TealPrimary, contentColor = TealOnPrimary)
                     ) {
@@ -209,7 +234,8 @@ fun ResultsScreen(
     if (showShareDialog) {
         ShareReportDialog(
             report = report,
-            onDismiss = { showShareDialog = false }
+            onDismiss = { showShareDialog = false },
+            userAllergens = userAllergens
         )
     }
 
@@ -348,6 +374,15 @@ fun ResultsScreen(
                 }
             }
 
+            if (allergenMatches.isNotEmpty()) {
+                item(key = "results_allergen_warning_banner") {
+                    AllergenWarningBanner(
+                        matches = allergenMatches,
+                        onManageAllergens = onOpenAllergenManager
+                    )
+                }
+            }
+
             // Overall Compliance Summary + Donut Chart + 3 Count Pills
             item {
                 Surface(
@@ -379,11 +414,49 @@ fun ResultsScreen(
                                 modifier = Modifier.weight(1f),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Text(
-                                    text = "Overall Summary",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = CrispWhite
-                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Overall Summary",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = CrispWhite
+                                    )
+                                    TooltipBox(
+                                        positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+                                        tooltip = {
+                                            PlainTooltip(
+                                                containerColor = NavySurfaceElevated,
+                                                contentColor = CrispWhite
+                                            ) {
+                                                Text(
+                                                    text = stringResource(R.string.results_non_compliant_tooltip),
+                                                    style = MaterialTheme.typography.bodySmall
+                                                )
+                                            }
+                                        },
+                                        state = summaryTooltipState
+                                    ) {
+                                        IconButton(
+                                            onClick = {
+                                                showNonCompliantGuide = true
+                                                scope.launch { summaryTooltipState.show() }
+                                            },
+                                            modifier = Modifier
+                                                .size(48.dp)
+                                                .testTag("summary_non_compliant_tooltip_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Filled.HelpOutline,
+                                                contentDescription = stringResource(R.string.cd_non_compliant_info),
+                                                tint = TealBright,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                    }
+                                }
                                 val summaryMessage = when (report.overallStatus) {
                                     CheckStatus.PASS -> "All evaluated Legal Metrology checks passed in this prototype inspection."
                                     CheckStatus.FAIL -> "${report.failedCount} mandatory declaration(s) failed and ${report.reviewCount} need manual review."
@@ -485,6 +558,14 @@ fun ResultsScreen(
                 }
             }
 
+            // Legal Metrology Non-Compliance Info & Reference Section
+            item {
+                NonCompliantReasonsInfoCard(
+                    expanded = showNonCompliantGuide,
+                    onToggleExpanded = { showNonCompliantGuide = !showNonCompliantGuide }
+                )
+            }
+
             // Detailed Legal Metrology Checklist
             item {
                 Text(
@@ -505,6 +586,12 @@ fun ResultsScreen(
                         text = "Ingredient & Additive Analyser",
                         style = MaterialTheme.typography.titleLarge,
                         color = CrispWhite
+                    )
+                    AllergenWatchlistSummaryCard(
+                        userAllergens = userAllergens,
+                        onManageClick = onOpenAllergenManager,
+                        matchedAllergens = allergenMatches,
+                        hasIngredientText = !ingredientText.isNullOrBlank()
                     )
                     Surface(
                         modifier = Modifier.fillMaxWidth(),

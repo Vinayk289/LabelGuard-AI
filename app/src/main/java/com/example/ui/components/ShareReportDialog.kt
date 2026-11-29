@@ -61,7 +61,8 @@ import kotlinx.coroutines.launch
 @Composable
 fun ShareReportDialog(
     report: ScanReport,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    userAllergens: List<String> = emptyList()
 ) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
@@ -175,7 +176,7 @@ fun ShareReportDialog(
                         scope.launch {
                             isPreparingCard = true
                             errorMessage = null
-                            val launched = ReportShareHelper.shareAsImageCard(context, report)
+                            val launched = ReportShareHelper.shareAsImageCard(context, report, userAllergens)
                             isPreparingCard = false
                             if (launched) {
                                 onDismiss()
@@ -194,7 +195,7 @@ fun ShareReportDialog(
                     isLoading = false,
                     testTag = "share_text_summary_button",
                     onClick = {
-                        val launched = ReportShareHelper.shareAsText(context, report)
+                        val launched = ReportShareHelper.shareAsText(context, report, userAllergens)
                         if (launched) {
                             onDismiss()
                         } else {
@@ -211,7 +212,7 @@ fun ShareReportDialog(
                     isLoading = false,
                     testTag = "share_copy_text_button",
                     onClick = {
-                        clipboardManager.setText(AnnotatedString(report.toSummaryText()))
+                        clipboardManager.setText(AnnotatedString(report.toSummaryText(userAllergens)))
                         copiedFeedback = true
                     }
                 )

@@ -1,9 +1,16 @@
 package com.example
 
+import com.example.ai.EmptyOcrTextException
 import com.example.ai.ExponentialBackoffConfig
 import com.example.ai.ExponentialBackoffExecutor
+import com.example.ai.GroqHttpException
 import com.example.ai.LabelExtractionService
+import com.example.ai.LabelStructuringClient
+import com.example.ai.MissingGroqApiKeyException
+import com.example.ai.OcrTextExtractor
+import com.example.ai.PackagingOcrExtractor
 import com.example.ai.RetryModelTarget
+import com.example.model.PackagingSlot
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -14,36 +21,64 @@ import org.junit.Test
 class LabelExtractionServiceTest {
 
     @Test
-    fun excessiveTrafficAndRateLimitErrors_areDetectedAsTransient() {
-        val trafficError = RuntimeException("503 Service Unavailable: excessive traffic on model")
-        val quotaError = RuntimeException("HTTP 429 RESOURCE_EXHAUSTED: Too Many Requests")
-        val highDemandNested = Exception("Wrapper failure", IllegalStateException("This model is currently experiencing high demand"))
+    fun rateLimitAndServerErrors_areDetectedAsTransient() {
+        val trafficError = GroqHttpException(503, "HTTP 503: Service Unavailable")
+        val quotaError = GroqHttpException(429, "HTTP 429: rate_limit_exceeded (Retry-After: 3s)")
+        val timeoutError = RuntimeException("SocketTimeoutException: connect timed out")
 
         assertTrue(LabelExtractionService.isTrafficOrTransientError(trafficError))
         assertTrue(LabelExtractionService.isTrafficOrTransientError(quotaError))
-        assertTrue(LabelExtractionService.isTrafficOrTransientError(highDemandNested))
+        assertTrue(LabelExtractionService.isTrafficOrTransientError(timeoutError))
 
         val friendly = LabelExtractionService.toFriendlyErrorMessage(quotaError)
-        assertTrue(friendly.contains("high traffic", ignoreCase = true))
+        assertTrue(friendly.contains("openai/gpt-oss-20b", ignoreCase = true))
         assertTrue(friendly.contains("Sample Biscuit Demo", ignoreCase = true))
     }
 
     @Test
-    fun appCheckError_isNotTreatedAsTrafficError() {
-        val appCheckError = RuntimeException("HTTP 403: Firebase App Check token is invalid")
+    fun authAndMissingKeyErrors_areNotTreatedAsTrafficErrors() {
+        val authError = GroqHttpException(401, "HTTP 401: Invalid API Key")
+        val missingKeyError = MissingGroqApiKeyException("GROQ_API_KEY is not configured")
+        val emptyOcrError = EmptyOcrTextException("No readable text")
 
-        assertFalse(LabelExtractionService.isTrafficOrTransientError(appCheckError))
-        val friendly = LabelExtractionService.toFriendlyErrorMessage(appCheckError)
-        assertTrue(friendly.contains("App Check", ignoreCase = true))
+        assertFalse(LabelExtractionService.isTrafficOrTransientError(authError))
+        assertFalse(LabelExtractionService.isTrafficOrTransientError(missingKeyError))
+        assertFalse(LabelExtractionService.isTrafficOrTransientError(emptyOcrError))
+
+        val friendlyAuth = LabelExtractionService.toFriendlyErrorMessage(authError)
+        assertTrue(friendlyAuth.contains("GROQ_API_KEY", ignoreCase = true))
     }
 
     @Test
     fun networkError_producesClearGuidance() {
-        val networkError = RuntimeException("Unable to resolve host firebasevertexai.googleapis.com")
+        val networkError = RuntimeException("Unable to resolve host api.groq.com")
 
         assertFalse(LabelExtractionService.isTrafficOrTransientError(networkError))
         val friendly = LabelExtractionService.toFriendlyErrorMessage(networkError)
         assertTrue(friendly.contains("Network unavailable", ignoreCase = true))
+    }
+
+    @Test
+    fun compactAndMergeOcrText_deduplicatesLinesAndRespectsBudget() {
+        val compacted = PackagingOcrExtractor.compactAndMergeOcrText(
+            slotTexts = mapOf(
+                PackagingSlot.FRONT to "Butter   Biscuits\n\nNet Weight: 150 g",
+                PackagingSlot.BACK to "Butter Biscuits\nIngredients: Wheat flour, Sugar, INS 171",
+                PackagingSlot.SIDE to "MRP Rs. 45.00 incl. of all taxes"
+            ),
+            maxTotalChars = 500
+        )
+
+        assertTrue(compacted.contains("[FRONT]\nButter Biscuits\nNet Weight: 150 g"))
+        // Duplicate "Butter Biscuits" line in BACK should be deduplicated
+        assertFalse(compacted.substringAfter("[BACK]").contains("Butter Biscuits"))
+        assertTrue(compacted.contains("[SIDE]\nMRP Rs. 45.00 incl. of all taxes"))
+
+        val capped = PackagingOcrExtractor.compactAndMergeOcrText(
+            slotTexts = mapOf(PackagingSlot.FRONT to "A".repeat(300)),
+            maxTotalChars = 120
+        )
+        assertTrue(capped.length <= 120)
     }
 
     @Test
@@ -61,23 +96,21 @@ class LabelExtractionServiceTest {
         assertEquals(4_000L, config.computeDelayMs(retryIndex = 2, randomUnit = 0.0))
         assertEquals(6_000L, config.computeDelayMs(retryIndex = 3, randomUnit = 0.0))
 
-        // With max jitter (randomUnit = 1.0): 1000 + 250 = 1250ms, capped at 6000ms
         assertEquals(1_250L, config.computeDelayMs(retryIndex = 0, randomUnit = 1.0))
         assertEquals(6_000L, config.computeDelayMs(retryIndex = 3, randomUnit = 1.0))
 
-        // Respects Retry-After hint when larger than exponential delay (capped at maxDelayMs)
         assertEquals(5_000L, config.computeDelayMs(retryIndex = 0, retryAfterHintMs = 5_000L, randomUnit = 0.0))
         assertEquals(6_000L, config.computeDelayMs(retryIndex = 0, retryAfterHintMs = 20_000L, randomUnit = 0.0))
     }
 
     @Test
-    fun exponentialBackoffExecutor_retries429AndSucceedsWithExponentialDelays() = runBlocking {
+    fun exponentialBackoffExecutor_retriesGroq429WithRetryAfterHeader() = runBlocking {
         val recordedDelays = mutableListOf<Long>()
         var attempts = 0
         val executor = ExponentialBackoffExecutor(
             config = ExponentialBackoffConfig(
-                maxRetriesPerModel = 2,
-                initialDelayMs = 1_000L,
+                maxRetriesPerModel = 3,
+                initialDelayMs = 500L,
                 backoffMultiplier = 2.0,
                 maxDelayMs = 10_000L,
                 jitterRatio = 0.0
@@ -88,75 +121,30 @@ class LabelExtractionServiceTest {
 
         val result = executor.executeWithFallback(
             targets = listOf(
-                RetryModelTarget("gemini-3.8-flash") {
+                RetryModelTarget("openai/gpt-oss-20b") {
                     attempts++
-                    if (attempts < 3) {
-                        throw RuntimeException("HTTP 429 Too Many Requests")
+                    when (attempts) {
+                        1 -> throw GroqHttpException(429, "HTTP 429: Too Many Requests (Retry-After: 2s)")
+                        2 -> throw GroqHttpException(503, "HTTP 503: Service Unavailable")
+                        else -> "{\"genericProductName\":{\"value\":\"Biscuits\",\"confidence\":\"HIGH\"}}"
                     }
-                    "ok-json"
                 }
             ),
             shouldRetry = { LabelExtractionService.isTrafficOrTransientError(it) }
         )
 
-        assertEquals("ok-json", result)
+        assertTrue(result.contains("Biscuits"))
         assertEquals(3, attempts)
-        assertEquals(listOf(1_000L, 2_000L), recordedDelays)
+        assertEquals(listOf(2_000L, 1_000L), recordedDelays)
     }
 
     @Test
-    fun exponentialBackoffExecutor_fallsBackToLiteModelWhenPrimaryExhaustedBy429() = runBlocking {
+    fun exponentialBackoffExecutor_doesNotRetry401AuthError() = runBlocking {
         val recordedDelays = mutableListOf<Long>()
-        val fallbackEvents = mutableListOf<Pair<String, String>>()
-        var primaryCalls = 0
-        var fallbackCalls = 0
+        var calls = 0
 
         val executor = ExponentialBackoffExecutor(
-            config = ExponentialBackoffConfig(
-                maxRetriesPerModel = 2,
-                initialDelayMs = 500L,
-                backoffMultiplier = 2.0,
-                maxDelayMs = 5_000L,
-                jitterRatio = 0.0
-            ),
-            delayFn = { ms -> recordedDelays.add(ms) },
-            randomProvider = { 0.0 }
-        )
-
-        val result = executor.executeWithFallback(
-            targets = listOf(
-                RetryModelTarget("gemini-3.8-flash") {
-                    primaryCalls++
-                    throw RuntimeException("429 Too Many Requests: Retry-After: 2s")
-                },
-                RetryModelTarget("gemini-3.5-flash-lite") {
-                    fallbackCalls++
-                    if (fallbackCalls == 1) {
-                        throw RuntimeException("503 Service Unavailable")
-                    }
-                    "lite-ok"
-                }
-            ),
-            shouldRetry = { LabelExtractionService.isTrafficOrTransientError(it) },
-            onModelFallback = { from, to, _ -> fallbackEvents.add(from to to) }
-        )
-
-        assertEquals("lite-ok", result)
-        assertEquals(3, primaryCalls)
-        assertEquals(2, fallbackCalls)
-        assertEquals(listOf("gemini-3.8-flash" to "gemini-3.5-flash-lite"), fallbackEvents)
-        // Primary retry 0 & 1 honored Retry-After: 2s (2000ms), fallback retry 0 used 500ms
-        assertEquals(listOf(2_000L, 2_000L, 500L), recordedDelays)
-    }
-
-    @Test
-    fun exponentialBackoffExecutor_doesNotRetryNonTransient403Error() = runBlocking {
-        val recordedDelays = mutableListOf<Long>()
-        var primaryCalls = 0
-        var fallbackCalls = 0
-
-        val executor = ExponentialBackoffExecutor(
-            config = ExponentialBackoffConfig(maxRetriesPerModel = 2),
+            config = ExponentialBackoffConfig(maxRetriesPerModel = 3),
             delayFn = { ms -> recordedDelays.add(ms) }
         )
 
@@ -164,13 +152,9 @@ class LabelExtractionServiceTest {
         try {
             executor.executeWithFallback(
                 targets = listOf(
-                    RetryModelTarget("gemini-3.8-flash") {
-                        primaryCalls++
-                        throw RuntimeException("HTTP 403 App Check token rejected")
-                    },
-                    RetryModelTarget("gemini-3.5-flash-lite") {
-                        fallbackCalls++
-                        "should-not-run"
+                    RetryModelTarget("openai/gpt-oss-20b") {
+                        calls++
+                        throw GroqHttpException(401, "HTTP 401: Invalid API key")
                     }
                 ),
                 shouldRetry = { LabelExtractionService.isTrafficOrTransientError(it) }
@@ -179,9 +163,8 @@ class LabelExtractionServiceTest {
             thrown = t
         }
 
-        assertTrue(thrown?.message?.contains("403") == true)
-        assertEquals(1, primaryCalls)
-        assertEquals(0, fallbackCalls)
+        assertTrue(thrown.message?.contains("401") == true)
+        assertEquals(1, calls)
         assertTrue(recordedDelays.isEmpty())
     }
 
@@ -197,7 +180,7 @@ class LabelExtractionServiceTest {
         try {
             executor.executeWithFallback(
                 targets = listOf(
-                    RetryModelTarget("gemini-3.8-flash") {
+                    RetryModelTarget("openai/gpt-oss-20b") {
                         throw CancellationException("User cancelled")
                     }
                 ),
@@ -209,5 +192,32 @@ class LabelExtractionServiceTest {
 
         assertTrue(cancelled)
         assertTrue(recordedDelays.isEmpty())
+    }
+
+    @Test
+    fun extractLabelData_failsFastOnEmptyImagesOrEmptyOcrWithoutCallingGroq() = runBlocking {
+        var groqCalls = 0
+        val emptyOcr = object : OcrTextExtractor {
+            override suspend fun extractCompactText(images: Map<PackagingSlot, String>): String {
+                throw EmptyOcrTextException("No readable text detected")
+            }
+        }
+        val fakeGroq = object : LabelStructuringClient {
+            override suspend fun structureOcrText(compactOcrText: String): String {
+                groqCalls++
+                return "{}"
+            }
+        }
+
+        val service = LabelExtractionService(ocrExtractor = emptyOcr, groqClient = fakeGroq)
+
+        val emptyImagesResult = service.extractLabelData(emptyMap())
+        assertTrue(emptyImagesResult.isFailure)
+        assertEquals(0, groqCalls)
+
+        val emptyOcrResult = service.extractLabelData(mapOf(PackagingSlot.FRONT to "/tmp/blank.jpg"))
+        assertTrue(emptyOcrResult.isFailure)
+        assertTrue(emptyOcrResult.exceptionOrNull()?.message?.contains("No readable text", ignoreCase = true) == true)
+        assertEquals(0, groqCalls)
     }
 }

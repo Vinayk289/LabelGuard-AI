@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -230,7 +231,7 @@ fun LazyListScope.batchScannerItems(
                             strokeWidth = 2.5.dp
                         )
                         Text(
-                            text = batchProgressText ?: "Processing queued labels with Gemini...",
+                            text = batchProgressText ?: "Running ML Kit OCR & Groq extraction on queued labels...",
                             style = MaterialTheme.typography.titleSmall,
                             color = CrispWhite,
                             modifier = Modifier.weight(1f)
@@ -532,6 +533,33 @@ private fun BatchProductCard(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = SlateMuted
                             )
+                            if (status.matchedAllergens.isNotEmpty()) {
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = StatusFailBg,
+                                    border = BorderStroke(1.dp, StatusFailBorder)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.WarningAmber,
+                                            contentDescription = "Allergen warning",
+                                            tint = StatusFail,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = "Allergen Match: ${status.matchedAllergens.joinToString(", ")}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = StatusFail
+                                        )
+                                    }
+                                }
+                            }
                             OutlinedButton(
                                 onClick = { onOpenReport(status.reportId) },
                                 modifier = Modifier

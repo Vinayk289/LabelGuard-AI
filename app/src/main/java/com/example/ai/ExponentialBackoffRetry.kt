@@ -104,7 +104,7 @@ class ExponentialBackoffExecutor(
             }
         }
 
-        throw lastError ?: IllegalStateException("All Gemini retry attempts failed.")
+        throw lastError ?: IllegalStateException("All AI extraction retry attempts failed.")
     }
 
     companion object {

@@ -127,8 +127,8 @@ fun AboutScreen(
                     )
                     WorkflowStepCard(
                         stepNumber = "02",
-                        title = "Gemini Multimodal Extraction",
-                        description = "Images are securely analyzed via Firebase AI Logic (Gemini) with a strict JSON schema to extract 10 label fields with confidence scores—never inventing missing values.",
+                        title = "ML Kit OCR & Groq Structuring",
+                        description = "On-device Google ML Kit OCR reads label text and Groq (openai/gpt-oss-20b) structures 10 label fields into strict JSON—never inventing missing values or making legal verdicts.",
                         icon = Icons.Filled.AutoAwesome
                     )
                     WorkflowStepCard(

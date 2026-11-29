@@ -36,6 +36,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
@@ -50,7 +53,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import com.example.ai.configureAppCheck
+import com.example.ui.components.ManageAllergensDialog
 import com.example.ui.components.OfflineStatusBanner
 import com.example.ui.screens.AboutScreen
 import com.example.ui.screens.HistoryScreen
@@ -92,10 +95,6 @@ private val mainTabs = listOf(
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
-        // Configure Firebase App Check with launch intent before rendering UI or creating ViewModels
-        configureAppCheck(this, intent)
-
         enableEdgeToEdge()
         setContent {
             LabelGuardTheme {
@@ -120,11 +119,25 @@ fun LabelGuardApp(
     val activeReport by viewModel.activeReport.collectAsStateWithLifecycle()
     val isSavingReport by viewModel.isSavingReport.collectAsStateWithLifecycle()
     val showScanGuide by viewModel.showScanGuide.collectAsStateWithLifecycle()
+    val showOcrCoachMarks by viewModel.showOcrCoachMarks.collectAsStateWithLifecycle()
+    val userAllergens by viewModel.userAllergens.collectAsStateWithLifecycle()
     val scanMode by viewModel.scanMode.collectAsStateWithLifecycle()
     val batchQueue by viewModel.batchQueue.collectAsStateWithLifecycle()
     val isBatchProcessing by viewModel.isBatchProcessing.collectAsStateWithLifecycle()
     val batchProgressText by viewModel.batchProgressText.collectAsStateWithLifecycle()
     val isOffline by viewModel.isOffline.collectAsStateWithLifecycle()
+    var showAllergenManagerDialog by remember { mutableStateOf(false) }
+
+    if (showAllergenManagerDialog) {
+        ManageAllergensDialog(
+            userAllergens = userAllergens,
+            onAddAllergen = viewModel::addAllergen,
+            onRemoveAllergen = viewModel::removeAllergen,
+            onToggleAllergen = viewModel::toggleAllergen,
+            onResetDefaults = viewModel::resetDefaultAllergens,
+            onDismiss = { showAllergenManagerDialog = false }
+        )
+    }
 
     fun navigateToTab(route: String) {
         navController.navigate(route) {
@@ -238,6 +251,8 @@ fun LabelGuardApp(
                     composable(ROUTE_HOME) {
                         HomeScreen(
                             scanHistory = scanHistory,
+                            userAllergens = userAllergens,
+                            onOpenAllergenManager = { showAllergenManagerDialog = true },
                             onNavigateToScanner = { navigateToTab(ROUTE_SCANNER) },
                             onTrySampleDemo = {
                                 viewModel.loadSampleBiscuitDemo()
@@ -273,6 +288,10 @@ fun LabelGuardApp(
                             showScanGuide = showScanGuide,
                             onOpenScanGuide = viewModel::openScanGuide,
                             onDismissScanGuide = viewModel::dismissScanGuide,
+                            showOcrCoachMarks = showOcrCoachMarks,
+                            onMaybeAutoShowOcrCoachMarks = viewModel::maybeShowOcrCoachMarksOnCameraOpen,
+                            onOpenOcrCoachMarks = viewModel::openOcrCoachMarks,
+                            onDismissOcrCoachMarks = viewModel::dismissOcrCoachMarks,
                             scanMode = scanMode,
                             onSelectScanMode = viewModel::setScanMode,
                             batchQueue = batchQueue,
@@ -292,7 +311,9 @@ fun LabelGuardApp(
                             onOpenBatchReport = { reportId ->
                                 viewModel.openReportById(reportId)
                                 navController.navigate(routeResults(reportId))
-                            }
+                            },
+                            userAllergens = userAllergens,
+                            onOpenAllergenManager = { showAllergenManagerDialog = true }
                         )
                     }
 
@@ -305,7 +326,8 @@ fun LabelGuardApp(
                             },
                             onDeleteScan = viewModel::deleteScan,
                             onClearHistory = viewModel::clearHistory,
-                            onNavigateToScanner = { navigateToTab(ROUTE_SCANNER) }
+                            onNavigateToScanner = { navigateToTab(ROUTE_SCANNER) },
+                            userAllergens = userAllergens
                         )
                     }
 
@@ -332,7 +354,9 @@ fun LabelGuardApp(
                                 viewModel.resetScanner()
                                 navController.popBackStack(ROUTE_HOME, inclusive = false)
                                 navigateToTab(ROUTE_SCANNER)
-                            }
+                            },
+                            userAllergens = userAllergens,
+                            onOpenAllergenManager = { showAllergenManagerDialog = true }
                         )
                     }
                 }

@@ -34,6 +34,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.Cameraswitch
+import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ErrorOutline
@@ -46,6 +47,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -60,17 +62,25 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.R
 import com.example.model.PackagingSlot
+import com.example.ui.components.CoachMarkTargetKey
 import com.example.ui.components.HowToScanOverlay
+import com.example.ui.components.OcrCoachMarkOverlay
 import com.example.ui.theme.CrispWhite
 import com.example.ui.theme.EmeraldAccent
 import com.example.ui.theme.NavyBorder
@@ -98,9 +108,21 @@ fun CameraXCaptureView(
     modifier: Modifier = Modifier,
     sequenceMode: Boolean = false,
     sequenceCount: Int = 0,
-    onDoneSequence: () -> Unit = {}
+    onDoneSequence: () -> Unit = {},
+    showCoachMarks: Boolean = false,
+    onMaybeAutoShowCoachMarks: () -> Unit = {},
+    onOpenCoachMarks: () -> Unit = {},
+    onDismissCoachMarks: () -> Unit = {}
 ) {
-    BackHandler(onBack = if (sequenceMode && sequenceCount > 0) onDoneSequence else onClose)
+    BackHandler(
+        onBack = {
+            when {
+                showCoachMarks -> onDismissCoachMarks()
+                sequenceMode && sequenceCount > 0 -> onDoneSequence()
+                else -> onClose()
+            }
+        }
+    )
 
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -114,6 +136,20 @@ fun CameraXCaptureView(
     var cameraError by remember { mutableStateOf<String?>(null) }
     var sequenceToast by remember { mutableStateOf<String?>(null) }
     var sequencePulseId by remember { mutableIntStateOf(0) }
+
+    var rootOriginInRoot by remember { mutableStateOf(Offset.Zero) }
+    var rawTargetBoundsInRoot by remember { mutableStateOf<Map<CoachMarkTargetKey, Rect>>(emptyMap()) }
+    val coachTargetBounds = remember(rawTargetBoundsInRoot, rootOriginInRoot) {
+        rawTargetBoundsInRoot.mapValues { (_, rect) ->
+            rect.translate(-rootOriginInRoot.x, -rootOriginInRoot.y)
+        }
+    }
+
+    LaunchedEffect(cameraError) {
+        if (cameraError == null) {
+            onMaybeAutoShowCoachMarks()
+        }
+    }
 
     LaunchedEffect(sequencePulseId) {
         if (sequencePulseId > 0) {
@@ -260,6 +296,9 @@ fun CameraXCaptureView(
         modifier = modifier
             .fillMaxSize()
             .background(Color.Black)
+            .onGloballyPositioned { coords ->
+                rootOriginInRoot = coords.positionInRoot()
+            }
     ) {
         if (cameraError == null) {
             AndroidView(
@@ -285,7 +324,25 @@ fun CameraXCaptureView(
             )
 
             // Viewfinder Framing Guide Reticle
-            Canvas(modifier = Modifier.fillMaxSize()) {
+            Canvas(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .onGloballyPositioned { coords ->
+                        val b = coords.boundsInRoot()
+                        val frameW = b.width * 0.80f
+                        val frameH = b.height * 0.48f
+                        val left = b.left + (b.width - frameW) / 2f
+                        val top = b.top + (b.height - frameH) / 2f
+                        rawTargetBoundsInRoot = rawTargetBoundsInRoot + (
+                            CoachMarkTargetKey.RETICLE_ALIGNMENT to Rect(
+                                left = left,
+                                top = top,
+                                right = left + frameW,
+                                bottom = top + frameH
+                            )
+                        )
+                    }
+            ) {
                 val frameW = size.width * 0.80f
                 val frameH = size.height * 0.48f
                 val left = (size.width - frameW) / 2f
@@ -404,7 +461,14 @@ fun CameraXCaptureView(
                     )
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.onGloballyPositioned { coords ->
+                        rawTargetBoundsInRoot = rawTargetBoundsInRoot + (
+                            CoachMarkTargetKey.LIGHTING_AND_FOCUS to coords.boundsInRoot()
+                        )
+                    }
+                ) {
                     IconButton(
                         onClick = { showGuideOverlay = true },
                         modifier = Modifier
@@ -464,7 +528,13 @@ fun CameraXCaptureView(
 
             // Slot Selector Chips
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onGloballyPositioned { coords ->
+                        rawTargetBoundsInRoot = rawTargetBoundsInRoot + (
+                            CoachMarkTargetKey.SLOT_SELECTOR to coords.boundsInRoot()
+                        )
+                    },
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 PackagingSlot.entries.forEach { slot ->
@@ -548,9 +618,40 @@ fun CameraXCaptureView(
                     modifier = Modifier.fillMaxWidth(),
                     contentAlignment = Alignment.Center
                 ) {
+                    OutlinedButton(
+                        onClick = onOpenCoachMarks,
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .height(48.dp)
+                            .testTag("camerax_coach_mark_button"),
+                        shape = RoundedCornerShape(50),
+                        border = BorderStroke(1.dp, TealPrimary.copy(alpha = 0.7f)),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = NavySurface.copy(alpha = 0.85f),
+                            contentColor = TealBright
+                        )
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.CenterFocusStrong,
+                            contentDescription = stringResource(R.string.cd_ocr_coach_marks),
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "OCR Tips",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+
                     Box(
                         modifier = Modifier
                             .size(76.dp)
+                            .onGloballyPositioned { coords ->
+                                rawTargetBoundsInRoot = rawTargetBoundsInRoot + (
+                                    CoachMarkTargetKey.CAPTURE_SHUTTER to coords.boundsInRoot()
+                                )
+                            }
                             .clip(CircleShape)
                             .border(3.dp, TealBright, CircleShape)
                             .padding(5.dp)
@@ -605,6 +706,13 @@ fun CameraXCaptureView(
                 showDontShowAgainOption = false,
                 onDismiss = { showGuideOverlay = false },
                 onStartLiveCamera = { showGuideOverlay = false }
+            )
+        }
+
+        AnimatedVisibility(visible = showCoachMarks) {
+            OcrCoachMarkOverlay(
+                targetBounds = coachTargetBounds,
+                onDismiss = onDismissCoachMarks
             )
         }
     }

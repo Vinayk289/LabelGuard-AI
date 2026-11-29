@@ -35,6 +35,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -47,13 +48,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.domain.AllergenScreener
+import com.example.domain.MonthlyComplianceAnalytics
 import com.example.model.CheckStatus
 import com.example.model.ScanReport
 import com.example.ui.components.AcademicDisclaimerBanner
+import com.example.ui.components.AllergenWatchlistSummaryCard
 import com.example.ui.components.ChartLegendDot
 import com.example.ui.components.ComplianceDonutChart
 import com.example.ui.components.ComplianceStatusBadge
 import com.example.ui.components.LabelGuardBrandLogo
+import com.example.ui.components.MonthlyComplianceDashboardCard
 import com.example.ui.components.PackagingImageThumbnail
 import com.example.ui.components.formatScanTimestamp
 import com.example.ui.theme.CrispWhite
@@ -75,6 +80,8 @@ import com.example.ui.theme.TealPrimary
 @Composable
 fun HomeScreen(
     scanHistory: List<ScanReport>,
+    userAllergens: List<String>,
+    onOpenAllergenManager: () -> Unit,
     onNavigateToScanner: () -> Unit,
     onTrySampleDemo: () -> Unit,
     onOpenReport: (Long) -> Unit,
@@ -88,6 +95,10 @@ fun HomeScreen(
     val totalPassedChecks = scanHistory.sumOf { it.passedCount }
     val totalFailedChecks = scanHistory.sumOf { it.failedCount }
     val totalReviewChecks = scanHistory.sumOf { it.reviewCount }
+
+    val monthlySummary = remember(scanHistory) {
+        MonthlyComplianceAnalytics.summarizeLastMonth(scanHistory)
+    }
 
     Box(
         modifier = modifier
@@ -166,7 +177,7 @@ fun HomeScreen(
                                 color = CrispWhite
                             )
                             Text(
-                                text = "Capture front, back, and side packaging to extract Legal Metrology declarations with Gemini AI and cross-check food additives.",
+                                text = "Capture front, back, and side packaging to extract Legal Metrology declarations with ML Kit OCR & Groq AI and cross-check food additives.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = SoftWhite
                             )
@@ -252,6 +263,22 @@ fun HomeScreen(
                         modifier = Modifier.weight(1f)
                     )
                 }
+            }
+
+            // Past-Month Compliant vs Non-Compliant Dashboard Chart
+            item {
+                MonthlyComplianceDashboardCard(
+                    summary = monthlySummary,
+                    onScanProduct = onNavigateToScanner
+                )
+            }
+
+            // Personal Allergen Watchlist Quick Card
+            item {
+                AllergenWatchlistSummaryCard(
+                    userAllergens = userAllergens,
+                    onManageClick = onOpenAllergenManager
+                )
             }
 
             // Compliance Breakdown Chart Card
@@ -384,8 +411,15 @@ fun HomeScreen(
                 }
             } else {
                 items(scanHistory.take(5), key = { it.id }) { report ->
+                    val allergenCount = remember(report.id, report.extractedData.ingredientsList.value, userAllergens) {
+                        AllergenScreener.screen(
+                            ingredientsText = report.extractedData.ingredientsList.normalizedValue(),
+                            userAllergens = userAllergens
+                        ).size
+                    }
                     RecentScanCard(
                         report = report,
+                        matchedAllergenCount = allergenCount,
                         onClick = { onOpenReport(report.id) }
                     )
                 }
@@ -445,7 +479,8 @@ private fun DashboardStatCard(
 fun RecentScanCard(
     report: ScanReport,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    matchedAllergenCount: Int = 0
 ) {
     Surface(
         modifier = modifier
@@ -454,7 +489,10 @@ fun RecentScanCard(
             .clickable(onClick = onClick),
         shape = RoundedCornerShape(16.dp),
         color = NavySurface,
-        border = BorderStroke(1.dp, NavyBorder)
+        border = BorderStroke(
+            1.dp,
+            if (matchedAllergenCount > 0) com.example.ui.theme.StatusFailBorder else NavyBorder
+        )
     ) {
         Row(
             modifier = Modifier.padding(12.dp),
@@ -492,6 +530,21 @@ fun RecentScanCard(
                                 text = "DEMO",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = TealBright,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                    if (matchedAllergenCount > 0) {
+                        Surface(
+                            color = com.example.ui.theme.StatusFailBg,
+                            shape = RoundedCornerShape(6.dp),
+                            border = BorderStroke(1.dp, com.example.ui.theme.StatusFailBorder)
+                        ) {
+                            Text(
+                                text = "ALLERGEN",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = StatusFail,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
                         }

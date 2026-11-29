@@ -80,12 +80,15 @@ import androidx.core.content.ContextCompat
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.text.style.TextAlign
 import com.example.R
+import com.example.domain.AllergenScreener
 import com.example.model.BatchProductDraft
 import com.example.model.ConfidenceLevel
 import com.example.model.ExtractedField
 import com.example.model.ExtractedLabelData
 import com.example.model.PackagingSlot
 import com.example.model.ScanMode
+import com.example.ui.components.AllergenWarningBanner
+import com.example.ui.components.AllergenWatchlistSummaryCard
 import com.example.ui.components.ConfidenceBadge
 import com.example.ui.components.HowToScanOverlay
 import com.example.ui.components.PackagingImageThumbnail
@@ -134,6 +137,10 @@ fun ScannerScreen(
     showScanGuide: Boolean,
     onOpenScanGuide: () -> Unit,
     onDismissScanGuide: (Boolean) -> Unit,
+    showOcrCoachMarks: Boolean,
+    onMaybeAutoShowOcrCoachMarks: () -> Unit,
+    onOpenOcrCoachMarks: () -> Unit,
+    onDismissOcrCoachMarks: () -> Unit,
     scanMode: ScanMode,
     onSelectScanMode: (ScanMode) -> Unit,
     batchQueue: List<BatchProductDraft>,
@@ -149,6 +156,8 @@ fun ScannerScreen(
     onProcessBatchQueue: () -> Unit,
     onClearBatchQueue: () -> Unit,
     onOpenBatchReport: (Long) -> Unit,
+    userAllergens: List<String> = emptyList(),
+    onOpenAllergenManager: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -245,6 +254,10 @@ fun ScannerScreen(
             },
             onDoneSequence = { activeCameraTarget = null },
             onClose = { activeCameraTarget = null },
+            showCoachMarks = showOcrCoachMarks,
+            onMaybeAutoShowCoachMarks = onMaybeAutoShowOcrCoachMarks,
+            onOpenCoachMarks = onOpenOcrCoachMarks,
+            onDismissCoachMarks = onDismissOcrCoachMarks,
             modifier = modifier.fillMaxSize()
         )
         return
@@ -272,6 +285,8 @@ fun ScannerScreen(
                     data = extractionState.data,
                     isSampleDemo = extractionState.isSampleDemo,
                     isSavingReport = isSavingReport,
+                    userAllergens = userAllergens,
+                    onOpenAllergenManager = onOpenAllergenManager,
                     onUpdateData = onUpdateExtractedData,
                     onBackToPhotos = onBackToPhotos,
                     onRunComplianceCheck = onRunComplianceCheck,
@@ -374,7 +389,14 @@ fun ScannerScreen(
                         )
                     }
 
-                    // Permission or Gemini Error Banner
+                    item(key = "scanner_allergen_watchlist") {
+                        AllergenWatchlistSummaryCard(
+                            userAllergens = userAllergens,
+                            onManageClick = onOpenAllergenManager
+                        )
+                    }
+
+                    // Permission or Extraction Error Banner
                     if (permissionMessage != null) {
                         item {
                             ErrorFallbackBanner(
@@ -393,6 +415,7 @@ fun ScannerScreen(
                                     message = extractionState.message,
                                     showSampleFallback = true,
                                     onSampleDemo = onLoadSampleDemo,
+                                    onRetry = if (realImages.isNotEmpty()) onScanAndAnalyse else null,
                                     onDismiss = null
                                 )
                             }
@@ -782,7 +805,7 @@ private fun AiProcessingScreen(
             }
             Icon(
                 imageVector = Icons.Filled.AutoAwesome,
-                contentDescription = "Analyzing with Gemini AI",
+                contentDescription = "Extracting label text with OCR and Groq AI",
                 tint = TealBright,
                 modifier = Modifier.size(44.dp)
             )
@@ -798,7 +821,7 @@ private fun AiProcessingScreen(
         Spacer(modifier = Modifier.height(8.dp))
         Text(
             text = statusMessage
-                ?: "Gemini multimodal vision is extracting manufacturer, net quantity, MRP, dates, consumer care, and ingredients from $imageCount image(s)...",
+                ?: "ML Kit OCR is reading text and Groq (openai/gpt-oss-20b) is structuring manufacturer, net quantity, MRP, dates, consumer care, and ingredients from $imageCount image(s)...",
             style = MaterialTheme.typography.bodyMedium,
             color = if (statusMessage?.contains("Retrying", ignoreCase = true) == true ||
                 statusMessage?.contains("Switching", ignoreCase = true) == true
@@ -821,6 +844,7 @@ private fun ErrorFallbackBanner(
     message: String,
     showSampleFallback: Boolean,
     onSampleDemo: () -> Unit,
+    onRetry: (() -> Unit)? = null,
     onDismiss: (() -> Unit)?
 ) {
     Surface(
@@ -850,21 +874,48 @@ private fun ErrorFallbackBanner(
                     modifier = Modifier.weight(1f)
                 )
                 if (onDismiss != null) {
-                    IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
                         Icon(Icons.Filled.Close, contentDescription = "Dismiss", tint = SlateMuted)
                     }
                 }
             }
-            if (showSampleFallback) {
-                OutlinedButton(
-                    onClick = onSampleDemo,
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, EmeraldAccent),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = EmeraldAccent)
+            if (onRetry != null || showSampleFallback) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(Icons.Filled.Science, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Use Sample Biscuit Demo Mode")
+                    if (onRetry != null) {
+                        Button(
+                            onClick = onRetry,
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("scanner_retry_analysis_button"),
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = TealPrimary,
+                                contentColor = TealOnPrimary
+                            )
+                        ) {
+                            Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Retry")
+                        }
+                    }
+                    if (showSampleFallback) {
+                        OutlinedButton(
+                            onClick = onSampleDemo,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, EmeraldAccent),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = EmeraldAccent)
+                        ) {
+                            Icon(Icons.Filled.Science, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Sample Demo")
+                        }
+                    }
                 }
             }
         }
@@ -876,11 +927,18 @@ private fun EditableExtractionReviewScreen(
     data: ExtractedLabelData,
     isSampleDemo: Boolean,
     isSavingReport: Boolean,
+    userAllergens: List<String>,
+    onOpenAllergenManager: () -> Unit,
     onUpdateData: ((ExtractedLabelData) -> ExtractedLabelData) -> Unit,
     onBackToPhotos: () -> Unit,
     onRunComplianceCheck: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val ingredientText = data.ingredientsList.normalizedValue()
+    val allergenMatches = remember(ingredientText, userAllergens) {
+        AllergenScreener.screen(ingredientText, userAllergens)
+    }
+
     LazyColumn(
         modifier = modifier,
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
@@ -924,6 +982,24 @@ private fun EditableExtractionReviewScreen(
                     text = "Unreadable fields remain null/blank. Review or correct any field before running the Legal Metrology compliance engine.",
                     style = MaterialTheme.typography.bodySmall,
                     color = SlateMuted
+                )
+            }
+        }
+
+        if (allergenMatches.isNotEmpty()) {
+            item(key = "review_allergen_warning") {
+                AllergenWarningBanner(
+                    matches = allergenMatches,
+                    onManageAllergens = onOpenAllergenManager
+                )
+            }
+        } else {
+            item(key = "review_allergen_summary") {
+                AllergenWatchlistSummaryCard(
+                    userAllergens = userAllergens,
+                    onManageClick = onOpenAllergenManager,
+                    matchedAllergens = allergenMatches,
+                    hasIngredientText = !ingredientText.isNullOrBlank()
                 )
             }
         }
